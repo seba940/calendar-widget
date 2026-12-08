@@ -92,11 +92,15 @@ class DetailWindow:
     def __init__(self, parent, year, month, day, hols, evts, app_instance):
         self.app = app_instance
         self.win = tk.Toplevel(parent)
-        self.win.geometry("380x560")
+        self._last_geometry = self._restore_geometry()
+        self.win.geometry(self._last_geometry)
         self.win.attributes("-topmost", True)
         self.win.title("상세")
         self.win.configure(bg=self.app.bg_color, padx=20, pady=20)
-        
+        # 창을 옮기거나 크기를 바꿀 때마다 기억해두고, 닫힐 때 저장 → 다음에 같은 자리에서 열림
+        self.win.bind("<Configure>", self._on_configure)
+        self.win.bind("<Destroy>", self._on_destroy)
+
         self.year, self.month, self.day = year, month, day
         self.hols, self.evts = hols, evts
         self.date_str = f"{year}-{month:02d}-{day:02d}"
@@ -139,7 +143,6 @@ class DetailWindow:
         def _on_mousewheel(e):
             canvas.yview_scroll(int(-1 * (e.delta / 120)), "units")
         canvas.bind_all("<MouseWheel>", _on_mousewheel)
-        self.win.bind("<Destroy>", lambda e: canvas.unbind_all("<MouseWheel>") if e.widget == self.win else None)
 
         for h in self.hols: 
             summary = h.get('summary', '')
@@ -195,6 +198,41 @@ class DetailWindow:
                     m.pack(fill="both", expand=True)
                     m.bind("<Button-1>", lambda ev, url=map_url: webbrowser.open(url))
                     self.win.after(400, lambda addr=location, mw=m: self._load_detail_map(mw, addr))
+
+    def _restore_geometry(self):
+        default = "380x560"
+        saved = self.app.config.settings.get("detail_geometry")
+        if not saved:
+            return default
+        m = re.match(r'(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$', saved)
+        if not m:
+            return default
+        w, h, x, y = map(int, m.groups())
+        # 모니터 구성이 바뀌어 저장된 자리가 화면 밖이면 기본 위치로
+        monitors = self.app._get_monitor_rects() if hasattr(self.app, "_get_monitor_rects") else []
+        if monitors and not any(mon[0] <= x < mon[2] - 50 and mon[1] <= y < mon[3] - 50 for mon in monitors):
+            return default
+        return saved
+
+    def _on_configure(self, e):
+        if e.widget is not self.win:
+            return
+        try:
+            geo = self.win.geometry()
+        except tk.TclError:
+            return
+        if not geo.startswith("1x1"):
+            self._last_geometry = geo
+
+    def _on_destroy(self, e):
+        if e.widget is not self.win:
+            return
+        try:
+            self.win.unbind_all("<MouseWheel>")
+        except tk.TclError:
+            pass
+        if self._last_geometry and self.app.config.settings.get("detail_geometry") != self._last_geometry:
+            self.app.config.save_settings({"detail_geometry": self._last_geometry})
 
     def _load_detail_map(self, map_widget, address):
         try:
